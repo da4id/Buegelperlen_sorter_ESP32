@@ -1,0 +1,210 @@
+<?php
+// Schnittstelle fuer die Trainingsdaten des Perlensortierers.
+// Jede Anfrage braucht den Header  X-Api-Key: <API_KEY aus config.php>
+//
+// POST (JSON):
+//   {"aktion": "lauf_start", "aufbau": "schwarz-8", "gain": 16, "integration_ms": 154, "bemerkung": "..."}
+//       -> {"messlauf_id": 3}
+//   {"aktion": "farbe_start", "messlauf_id": 3, "name": "gelb", "fach": 7}      (fach null bei leer)
+//       -> {"farbe_id": 12}
+//   {"aktion": "perlen", "farbe_id": 12, "perlen": [{"perle": 0, "messungen": [[r, g, b, c], ...]}, ...]}
+//       -> {"gespeichert": 4}
+//
+// GET:
+//   api.php?uebersicht=1                      -> JSON: Laeufe mit Farben und Anzahl Perlen
+//   api.php  [?aufbau=schwarz-8] [&lauf=3,4]  -> CSV aller Messungen (ohne ignorieren = 1)
+
+require __DIR__ . '/config.php';
+
+function antwort($status, $daten)
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($daten);
+    exit;
+}
+
+function zahl($quelle, $feld, $min, $max)
+{
+    if (!isset($quelle[$feld]) || !is_int($quelle[$feld]) || $quelle[$feld] < $min || $quelle[$feld] > $max) {
+        antwort(400, ['fehler' => "Feld '$feld' muss eine Ganzzahl von $min bis $max sein"]);
+    }
+    return $quelle[$feld];
+}
+
+function text($quelle, $feld, $muster)
+{
+    if (!isset($quelle[$feld]) || !is_string($quelle[$feld]) || !preg_match($muster, $quelle[$feld])) {
+        antwort(400, ['fehler' => "Feld '$feld' fehlt oder enthaelt unerlaubte Zeichen"]);
+    }
+    return $quelle[$feld];
+}
+
+function laufStart($db, $in)
+{
+    $bemerkung = null;
+    if (isset($in['bemerkung']) && is_string($in['bemerkung']) && $in['bemerkung'] !== '') {
+        $bemerkung = function_exists('mb_substr') ? mb_substr($in['bemerkung'], 0, 255) : substr($in['bemerkung'], 0, 255);
+    }
+    $st = $db->prepare('INSERT INTO messlauf (aufbau, gain, integration_ms, bemerkung) VALUES (?, ?, ?, ?)');
+    $st->execute([
+        text($in, 'aufbau', '/^[A-Za-z0-9_.-]{1,50}$/'),
+        zahl($in, 'gain', 1, 60),
+        zahl($in, 'integration_ms', 1, 700),
+        $bemerkung,
+    ]);
+    antwort(200, ['messlauf_id' => (int)$db->lastInsertId()]);
+}
+
+function farbeStart($db, $in)
+{
+    $messlaufId = zahl($in, 'messlauf_id', 1, 4294967295);
+    $fach = isset($in['fach']) ? zahl($in, 'fach', 0, 99) : null;
+    $name = text($in, 'name', '/^[A-Za-z0-9_-]{1,30}$/');
+
+    $st = $db->prepare('SELECT id FROM messlauf WHERE id = ?');
+    $st->execute([$messlaufId]);
+    if (!$st->fetch()) {
+        antwort(404, ['fehler' => "Messlauf $messlaufId gibt es nicht"]);
+    }
+    $st = $db->prepare('INSERT INTO farbe (messlauf_id, name, fach) VALUES (?, ?, ?)');
+    $st->execute([$messlaufId, $name, $fach]);
+    antwort(200, ['farbe_id' => (int)$db->lastInsertId()]);
+}
+
+function perlen($db, $in)
+{
+    $farbeId = zahl($in, 'farbe_id', 1, 4294967295);
+    if (!isset($in['perlen']) || !is_array($in['perlen']) || count($in['perlen']) > 500) {
+        antwort(400, ['fehler' => "Feld 'perlen' muss eine Liste mit hoechstens 500 Perlen sein"]);
+    }
+
+    // erst alles pruefen, dann in einer Transaktion schreiben
+    $zeilen = [];
+    foreach ($in['perlen'] as $perle) {
+        if (!is_array($perle)) {
+            antwort(400, ['fehler' => 'Jede Perle muss ein Objekt sein']);
+        }
+        $perleNr = zahl($perle, 'perle', 0, 65535);
+        if (!isset($perle['messungen']) || !is_array($perle['messungen']) || count($perle['messungen']) > 20) {
+            antwort(400, ['fehler' => "Perle $perleNr: 'messungen' muss eine Liste mit hoechstens 20 Eintraegen sein"]);
+        }
+        foreach (array_values($perle['messungen']) as $nr => $messung) {
+            if (!is_array($messung) || count($messung) !== 4) {
+                antwort(400, ['fehler' => "Perle $perleNr: jede Messung braucht [r, g, b, c]"]);
+            }
+            $werte = array_values($messung);
+            foreach ($werte as $wert) {
+                if (!is_int($wert) || $wert < 0 || $wert > 65535) {
+                    antwort(400, ['fehler' => "Perle $perleNr: Messwerte muessen Ganzzahlen von 0 bis 65535 sein"]);
+                }
+            }
+            $zeilen[] = array_merge([$farbeId, $perleNr, $nr], $werte);
+        }
+    }
+
+    $st = $db->prepare('SELECT id FROM farbe WHERE id = ?');
+    $st->execute([$farbeId]);
+    if (!$st->fetch()) {
+        antwort(404, ['fehler' => "Farbe $farbeId gibt es nicht"]);
+    }
+
+    // IGNORE: eine nochmals gesendete Perle wird nicht doppelt gespeichert
+    $st = $db->prepare('INSERT IGNORE INTO messung (farbe_id, perle, nr, r, g, b, c) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    $db->beginTransaction();
+    $neu = 0;
+    foreach ($zeilen as $zeile) {
+        $st->execute($zeile);
+        $neu += $st->rowCount();
+    }
+    $db->commit();
+    antwort(200, ['gespeichert' => $neu]);
+}
+
+function uebersicht($db)
+{
+    $st = $db->query(
+        'SELECT l.id AS lauf, l.aufbau, l.erstellt, l.bemerkung, f.id AS farbe_id, f.name AS farbe, f.fach,
+                COUNT(DISTINCT m.perle) AS perlen
+         FROM messlauf l
+         LEFT JOIN farbe f ON f.messlauf_id = l.id
+         LEFT JOIN messung m ON m.farbe_id = f.id AND m.ignorieren = 0
+         GROUP BY l.id, l.aufbau, l.erstellt, l.bemerkung, f.id, f.name, f.fach
+         ORDER BY l.id, f.id'
+    );
+    antwort(200, $st->fetchAll());
+}
+
+function export($db)
+{
+    $sql = 'SELECT l.id AS lauf, l.aufbau, f.id AS farbe_id, f.name AS farbe, f.fach, m.perle, m.nr, m.r, m.g, m.b, m.c
+            FROM messung m
+            JOIN farbe f ON f.id = m.farbe_id
+            JOIN messlauf l ON l.id = f.messlauf_id
+            WHERE m.ignorieren = 0';
+    $param = [];
+    if (isset($_GET['aufbau']) && is_string($_GET['aufbau']) && $_GET['aufbau'] !== '') {
+        $sql .= ' AND l.aufbau = ?';
+        $param[] = $_GET['aufbau'];
+    }
+    if (isset($_GET['lauf']) && is_string($_GET['lauf']) && $_GET['lauf'] !== '') {
+        $ids = array_map('intval', explode(',', $_GET['lauf']));
+        $sql .= ' AND l.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')';
+        $param = array_merge($param, $ids);
+    }
+    $sql .= ' ORDER BY l.id, f.id, m.perle, m.nr';
+
+    $st = $db->prepare($sql);
+    $st->execute($param);
+    header('Content-Type: text/csv; charset=utf-8');
+    $aus = fopen('php://output', 'w');
+    fputcsv($aus, ['lauf', 'aufbau', 'farbe_id', 'farbe', 'fach', 'perle', 'nr', 'r', 'g', 'b', 'c'], ',', '"', '');
+    while ($zeile = $st->fetch()) {
+        fputcsv($aus, $zeile, ',', '"', '');
+    }
+    exit;
+}
+
+$schluessel = isset($_SERVER['HTTP_X_API_KEY']) ? $_SERVER['HTTP_X_API_KEY'] : '';
+if (!hash_equals(API_KEY, $schluessel)) {
+    antwort(403, ['fehler' => 'Ungueltiger API-Schluessel']);
+}
+
+try {
+    $db = new PDO(DB_DSN, DB_USER, DB_PASS, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        if (isset($_GET['uebersicht'])) {
+            uebersicht($db);
+        }
+        export($db);
+    }
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        antwort(405, ['fehler' => 'Nur GET und POST']);
+    }
+
+    $in = json_decode(file_get_contents('php://input'), true);
+    if (!is_array($in) || !isset($in['aktion'])) {
+        antwort(400, ['fehler' => "JSON mit Feld 'aktion' erwartet"]);
+    }
+    // jede Funktion beendet die Anfrage selbst mit antwort()
+    switch ($in['aktion']) {
+        case 'lauf_start':
+            laufStart($db, $in);
+            break;
+        case 'farbe_start':
+            farbeStart($db, $in);
+            break;
+        case 'perlen':
+            perlen($db, $in);
+            break;
+        default:
+            antwort(400, ['fehler' => 'Unbekannte aktion']);
+    }
+} catch (PDOException $e) {
+    error_log('Perlensortierer api.php: ' . $e->getMessage());
+    antwort(500, ['fehler' => 'Datenbankfehler']);
+}

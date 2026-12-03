@@ -235,6 +235,24 @@ class TCS34725:
         # self.clearValid()
         return data
 
+    def color_raw_schnell(self):
+        """Wie color_raw, aber ohne die 20-ms-Pausen und mit einem einzigen
+        I2C-Zugriff fuer alle vier Kanaele. Startet die Messung neu, damit sie
+        sicher an der aktuellen Position integriert wird.
+        """
+        self._write_u8(_REGISTER_ENABLE, _ENABLE_PON)
+        time.sleep_ms(3)
+        self._write_u8(_REGISTER_ENABLE, _ENABLE_PON | _ENABLE_AEN)
+        time.sleep_ms(int(self._integration_time) + 3)
+        while not self._bus.readfrom_mem(self._i2c_address, _COMMAND_BIT | _REGISTER_STATUS, 1)[0] & 0x01:
+            time.sleep_ms(2)
+        # 0x20 = Auto-Increment: C, R, G, B direkt hintereinander ab CDATA
+        c, r, g, b = ustruct.unpack("<HHHH", self._bus.readfrom_mem(
+            self._i2c_address, _COMMAND_BIT | 0x20 | _REGISTER_CDATA, 8))
+        self._write_u8(_REGISTER_ENABLE, _ENABLE_PON)
+        self._active = False
+        return r, g, b, c
+
     def getCycles(self):
         """The persistence cycles of the sensor."""
         if self._read_u8(_REGISTER_ENABLE) & _ENABLE_AIEN:

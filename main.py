@@ -1,6 +1,10 @@
 
-import sorter
+# "training": lädt nur training.py, Bedienung im REPL
+MODUS = "sortieren"
 
-sorter.trainingActive = False
-sorter.initialise()
-sorter.doSorting()
+if MODUS == "training":
+    import training
+else:
+    import sorter
+
+    sorter.doSorting()

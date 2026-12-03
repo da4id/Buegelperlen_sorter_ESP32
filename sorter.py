@@ -1,76 +1,55 @@
-import color
-import colorMap
+import time
+
+import classifier
+import einstellungen as e
+import scheibe
 import servo
-import stepper
 
-colorObj = color.Color()
 servoObj = servo.Servo()
-
-stepSize = 3
-stepTime = 5
-
-errorLimit = 1500
-trainingActive = False
-trainingAll = False
+modell = classifier.Modell()
 
 
-# 50 Schritte = 90° bei 1.8° pro Schritt
-
-def initialise():
-    print("Suche nächste Farbe....")
-    stepper.moveToNextStop(stepSize, stepTime, 600)
-
-
-def getColorSmallSteps():
-    # Drehen bis nicht mehr Rad als Farbe
-    stepper.moveToNextStop(stepSize, stepTime, 450)
-
-    # Drehen bis Rad als Farbe und häufigste Farbe auswertern
-    rawList = []
-    while stepper.pos.value() == 0:
-        if len(rawList) <= 5 or len(rawList) >= 10:
-            rawList.append((0, 0, 0))
-        else:
-            rawList.append(colorObj.readColor())
-        stepper.doSteps(stepSize, stepTime, 4)
-    print("Anzahl Messungen: ", len(rawList))
-
-    if 8 <= len(rawList) <= 13:
-        rawColor = rawList[int(len(rawList) / 4 * 3)]
-        c = colorObj.getColorFromList(rawColor, colorMap.learningColorMap)
-        print("75%: ", c, " - Raw: ", rawColor, servoObj.getColorByBinNr(c[3]))
-
-        if trainingActive:
-            if trainingAll or c[4] > errorLimit:
-                colorStr = input("korrekte Farbe (enter für ok): ")
-                if c[4] > errorLimit or colorStr != "":
-                    if colorStr == "":
-                        binNr = c[3]
-                        colorStr = servoObj.getColorByBinNr(binNr)
-                    else:
-                        binNr = servoObj.getBinNrByColor(colorStr)
-                    print("Speichere Farbe ", colorStr, binNr)
-                    colorMap.learningColorMap.append(
-                        (rawColor[0], rawColor[1], rawColor[2], binNr))
-                    c = colorObj.getColorFromList(rawColor, colorMap.learningColorMap)
-        return c
-    return False
-
-
-def getNextColor():
-    c = getColorSmallSteps()
-    while c == False:
-        stepper.turnBack(stepSize, stepTime)
-        c = getColorSmallSteps()
-    servoObj.setBin(c[3])
-    stepper.doSteps(stepSize, stepTime, 350)
-    stepper.moveToNextStop(stepSize, stepTime, 450)
+# misst die Perle beim Sensor, bei Unsicherheit nochmals; gibt (name, fach, marge, unsicher) zurück
+def bestimmeFarbe():
+    messungen = scheibe.miss()
+    name, fach, marge = modell.bewerte(messungen)
+    for _ in range(e.NACHMESSEN):
+        if marge >= modell.schwelle:
+            break
+        scheibe.zurueck()
+        messungen += scheibe.miss()
+        name, fach, marge = modell.bewerte(messungen)
+    if marge < modell.schwelle:
+        return name, e.AUSSCHUSS_FACH, marge, True
+    return name, fach, marge, False
 
 
 def doSorting():
-    run = True
+    print("Modell", modell.aufbau, "-", len(modell.klassen), "Farben, Schwelle unsicher", modell.schwelle)
+    # Fächer der Perlen zwischen Sensor (9 Uhr) und Auswurf (12 Uhr). Was beim Start
+    # schon in diesen Löchern liegt, wurde nie gemessen und kommt in den Ausschuss.
+    warteschlange = [e.AUSSCHUSS_FACH] * (e.LOECHER_BIS_AUSWURF - 1)
+    servoObj.setBin(e.AUSSCHUSS_FACH)
+    statistik = {}
     tot = 0
-    while run:
-        tot = tot + 1
-        getNextColor()
-    print('tot', tot)
+    scheibe.start()
+    try:
+        while True:
+            name, fach, marge, unsicher = bestimmeFarbe()
+            tot += 1
+            schluessel = "unsicher" if unsicher else name
+            statistik[schluessel] = statistik.get(schluessel, 0) + 1
+            print(tot, name + ("? -> Ausschuss" if unsicher else ""), "Sicherheit %.1f" % marge)
+
+            # Servo auf das Fach der Perle, die bei der nächsten Bewegung bei 12 Uhr herausfällt
+            warteschlange.append(fach)
+            fachAuswurf = warteschlange.pop(0)
+            if fachAuswurf is not None:  # None = leeres Loch, Servo bleibt stehen
+                # die zuletzt ausgeworfene Perle muss den Arm verlassen haben
+                rest = e.AUSWURF_PAUSE_MS - time.ticks_diff(time.ticks_ms(), scheibe.letzteBewegung)
+                if rest > 0:
+                    time.sleep_ms(rest)
+                servoObj.setBin(fachAuswurf)
+            scheibe.weiter()
+    except KeyboardInterrupt:
+        print("Gestoppt nach", tot, "Löchern:", statistik)
