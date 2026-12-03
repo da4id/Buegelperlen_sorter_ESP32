@@ -1,0 +1,12 @@
+# lokale Zugangsdaten (Vorlagen: boot.example.py, server/config.example.php)
+boot.py
+server/config.php
+
+# vom ESP32 im Training erzeugt
+leer.json
+offen.jsonl
+
+# Rohdaten-Kopie von pc/train_model.py
+daten.csv
+
+__pycache__/
