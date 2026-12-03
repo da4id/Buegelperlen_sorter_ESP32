@@ -1,6 +1,6 @@
 # Trainingsmodus: eine Farbe nach der anderen durch die Maschine lassen und alle
 # Messungen an die Datenbank schicken (server/api.php). Das Modell wird danach am
-# PC mit train_model.py gerechnet. Server-Adresse und Schlüssel in einstellungen.py.
+# PC mit train_model.py gerechnet. Server-Adresse und Schlüssel in zugangsdaten.py.
 #
 # In main.py MODUS = "training" setzen, dann im (Web)REPL:
 #   import training
@@ -12,7 +12,6 @@
 import json
 import os
 
-import einstellungen
 import scheibe
 import servo
 
@@ -20,6 +19,11 @@ try:
     import requests
 except ImportError:
     import urequests as requests
+
+try:
+    import zugangsdaten
+except ImportError:
+    raise ImportError("zugangsdaten.py fehlt: Vorlage zugangsdaten.example.py kopieren und ausfüllen")
 
 LEER_DATEI = "leer.json"
 OFFEN_DATEI = "offen.jsonl"
@@ -31,11 +35,11 @@ fehlerInFolge = 0
 
 
 def _post(daten):
-    kopf = {"X-Api-Key": einstellungen.API_KEY}
+    kopf = {"X-Api-Key": zugangsdaten.API_KEY}
     try:
-        r = requests.post(einstellungen.API_URL, json=daten, headers=kopf, timeout=10)
+        r = requests.post(zugangsdaten.API_URL, json=daten, headers=kopf, timeout=10)
     except TypeError:  # ältere urequests kennen kein timeout
-        r = requests.post(einstellungen.API_URL, json=daten, headers=kopf)
+        r = requests.post(zugangsdaten.API_URL, json=daten, headers=kopf)
     try:
         if r.status_code != 200:
             raise OSError("HTTP %d: %s" % (r.status_code, r.text))

@@ -1,5 +1,6 @@
-# lokale Zugangsdaten (Vorlagen: boot.example.py, server/config.example.php)
+# lokale Zugangsdaten (Vorlagen: boot.example.py, zugangsdaten.example.py, server/config.example.php)
 boot.py
+zugangsdaten.py
 server/config.php
 
 # vom ESP32 im Training erzeugt

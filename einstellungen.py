@@ -13,6 +13,4 @@ NACHMESSEN = 1              # so oft wird eine unsichere Perle nochmals gemessen
 AUSWURF_PAUSE_MS = 300      # Mindestzeit nach einer Bewegung, bevor der Servo umstellt
 SCHNELL_LESEN = False       # True: Sensor ohne 20-ms-Pausen auslesen (zuerst testen)
 
-# --- Training (server/api.php) ---
-API_URL = "https://www.example.ch/perlensortierer/api.php"
-API_KEY = "hier-den-schluessel-aus-config.php-eintragen"
+# Server-Zugang fürs Training steht in zugangsdaten.py (nicht im Git)
