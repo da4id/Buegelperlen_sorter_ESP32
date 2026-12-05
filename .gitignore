@@ -10,8 +10,8 @@ offen.jsonl
 # Rohdaten-Kopie von pc/train_model.py
 daten.csv
 
-# lokaler IDE-Zustand, enthält u.a. Startkonfigurationen mit Umgebungsvariablen (API-Schlüssel)
-.idea/workspace.xml
+# IDE-Einstellungen, enthalten u.a. Startkonfigurationen mit Umgebungsvariablen (API-Schlüssel)
+.idea/
 
 venv/
 .venv/
