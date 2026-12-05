@@ -16,8 +16,10 @@ import csv
 import io
 import json
 import os
+import ssl
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
@@ -37,8 +39,17 @@ def holeVomServer(parameter):
     if parameter:
         url += "?" + urllib.parse.urlencode(parameter)
     anfrage = urllib.request.Request(url, headers={"X-Api-Key": key})
-    with urllib.request.urlopen(anfrage, timeout=60) as antwort:
-        return antwort.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(anfrage, timeout=60) as antwort:
+            return antwort.read().decode("utf-8")
+    except urllib.error.HTTPError as fehler:
+        sys.exit("Server meldet HTTP %d: %s" % (fehler.code, fehler.read().decode("utf-8", "replace")))
+    except urllib.error.URLError as fehler:
+        if isinstance(fehler.reason, ssl.SSLCertVerificationError):
+            sys.exit("HTTPS-Zertifikat konnte nicht geprueft werden: %s\n"
+                     "Mac mit Python von python.org: einmal 'Install Certificates.command' im Ordner "
+                     "/Applications/Python 3.x ausfuehren." % fehler.reason.verify_message)
+        raise
 
 
 def zeigeUebersicht():

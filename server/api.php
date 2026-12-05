@@ -20,7 +20,8 @@ function antwort($status, $daten)
 {
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($daten);
+    // MySQL-Fehlermeldungen sind je nach Server nicht UTF-8, ohne SUBSTITUTE kaeme eine leere Antwort
+    echo json_encode($daten, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
 
@@ -206,5 +207,6 @@ try {
     }
 } catch (PDOException $e) {
     error_log('Perlensortierer api.php: ' . $e->getMessage());
-    antwort(500, ['fehler' => 'Datenbankfehler']);
+    // Details sieht nur, wer den API-Schluessel hat (Pruefung oben)
+    antwort(500, ['fehler' => 'Datenbankfehler', 'detail' => $e->getMessage()]);
 }
