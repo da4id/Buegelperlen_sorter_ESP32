@@ -1,9 +1,10 @@
 # Einstellungen für Sortierer und Training
 
 # --- Scheibe ---
-LOECHER = 4                 # nach dem Umbau: 8
-SCHRITTE_PRO_LOCH = 400     # 4 Löcher: 400, 8 Löcher: 200 -> mit scheibe.kalibriere() prüfen
-LOECHER_BIS_AUSWURF = LOECHER // 4   # Sensor bei 9 Uhr, Auswurf bei 12 Uhr = 90°
+# Lochabstand und Länge des Hall-Fensters misst scheibe.vermesse() beim Start selbst,
+# daraus ergeben sich Lochzahl und Abstand Sensor -> Auswurf.
+SCHRITTE_PRO_UMDREHUNG = 1600   # 200-Schritt-Motor mit 1/8-Mikroschritten (stepSize 3)
+AUSWURF_WINKEL = 90             # Sensor bei 9 Uhr, Auswurf bei 12 Uhr
 stepSize = 3
 stepTime = 5
 

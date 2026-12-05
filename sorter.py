@@ -26,13 +26,13 @@ def bestimmeFarbe():
 
 def doSorting():
     print("Modell", modell.aufbau, "-", len(modell.klassen), "Farben, Schwelle unsicher", modell.schwelle)
-    # Fächer der Perlen zwischen Sensor (9 Uhr) und Auswurf (12 Uhr). Was beim Start
-    # schon in diesen Löchern liegt, wurde nie gemessen und kommt in den Ausschuss.
-    warteschlange = [e.AUSSCHUSS_FACH] * (e.LOECHER_BIS_AUSWURF - 1)
+    # was beim Start und beim Vermessen der Scheibe herausfällt, wurde nie gemessen
     servoObj.setBin(e.AUSSCHUSS_FACH)
+    scheibe.start()
+    # Fächer der Perlen zwischen Sensor (9 Uhr) und Auswurf (12 Uhr)
+    warteschlange = [e.AUSSCHUSS_FACH] * (scheibe.loecherBisAuswurf - 1)
     statistik = {}
     tot = 0
-    scheibe.start()
     try:
         while True:
             name, fach, marge, unsicher = bestimmeFarbe()
