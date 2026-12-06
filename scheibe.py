@@ -54,19 +54,19 @@ def vermesse():
         print("Warnung: Lochabstand passt nicht zu SCHRITTE_PRO_UMDREHUNG =", e.SCHRITTE_PRO_UMDREHUNG)
 
 
-# Messungen kurz nach der Mitte des Hall-Fensters inkl. Clear-Kanal, None wenn das Fenster nicht passt
+# 4 Messungen inkl. Clear-Kanal symmetrisch um das Loch, None wenn das Hall-Fenster nicht passt
 def messePerle():
     stepper.moveToNextStop(e.stepSize, e.stepTime, schritteProLoch + 50)
-    durchgaenge = (fenster + 3) // 4    # das Fenster in Durchgängen zu 4 Schritten
-    erste = durchgaenge // 2 + 1
+    loch = fenster // 2 + e.LOCH_VERSATZ
+    messpunkte = (loch - 6, loch - 2, loch + 2, loch + 6)
     messungen = []
     schritte = 0
     while stepper.pos.value() == 0:
-        if erste <= schritte <= erste + 3:
+        if schritte in messpunkte:
             messungen.append(list(colorObj.readColorRgbc()))
+        stepper.doStep(e.stepSize, e.stepTime, True)
         schritte += 1
-        stepper.doSteps(e.stepSize, e.stepTime, 4)
-    if messungen and durchgaenge * 0.8 <= schritte <= durchgaenge * 1.3:
+    if messungen and fenster * 0.8 <= schritte <= fenster * 1.3:
         return messungen
     return None
 
