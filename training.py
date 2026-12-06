@@ -1,14 +1,15 @@
 # Trainingsmodus: eine Farbe nach der anderen durch die Maschine lassen und alle
-# Messungen an die Datenbank schicken (server/api.php). Das Modell wird danach am
-# PC mit train_model.py gerechnet. Server-Adresse und Schlüssel in zugangsdaten.py.
+# Messungen an die Datenbank schicken (server/api.php). Auf dem Gerät wird nichts
+# ausgewertet, das macht train_model.py am PC (inkl. leere Löcher aussortieren).
+# Server-Adresse und Schlüssel in zugangsdaten.py.
 #
 # In main.py MODUS = "training" setzen, dann im (Web)REPL:
 #   import training
 #   training.starteLauf("schwarz-8", "erster Versuch")
-#   training.lerneFarbe("leer", anzahl=50)           # Becher leer
-#   training.lerneFarbe("gelb")                      # nur gelbe Perlen im Becher
-#   training.lerneFarbe("blau_hell", fach=5)         # eigener Ton, gleiches Fach wie blau
-#   training.lerneFarbe("schwarz", stoppNachLeer=0)  # kein Auto-Stopp, beenden mit Ctrl-C
+#   training.lerneFarbe("leer", anzahl=50)       # Becher leer
+#   training.lerneFarbe("gelb")                  # nur gelbe Perlen im Becher, beenden mit Ctrl-C
+#   training.lerneFarbe("blau_hell", fach=5)     # eigener Ton, gleiches Fach wie blau
+import gc
 import json
 import os
 
@@ -25,16 +26,18 @@ try:
 except ImportError:
     raise ImportError("zugangsdaten.py fehlt: Vorlage zugangsdaten.example.py kopieren und ausfüllen")
 
-LEER_DATEI = "leer.json"
 OFFEN_DATEI = "offen.jsonl"
+PERLEN_PRO_POST = 10  # jede HTTPS-Verbindung kostet auf dem ESP32 viel Speicher und 1-3 s
 
 servoObj = servo.Servo()
 
 messlaufId = None
 fehlerInFolge = 0
+puffer = []
 
 
 def _post(daten):
+    gc.collect()  # der TLS-Handshake braucht viel zusammenhängenden Speicher
     kopf = {"X-Api-Key": zugangsdaten.API_KEY}
     try:
         r = requests.post(zugangsdaten.API_URL, json=daten, headers=kopf, timeout=10)
@@ -66,12 +69,12 @@ def starteLauf(aufbau, bemerkung=""):
     nachsenden()
 
 
-def lerneFarbe(name, fach=None, anzahl=None, stoppNachLeer=10):
+# misst Loch für Loch und schickt alles an die Datenbank, bis anzahl erreicht ist oder Ctrl-C
+def lerneFarbe(name, fach=None, anzahl=None):
     if messlaufId is None:
         print("Zuerst starteLauf(...) aufrufen")
         return
-    istLeerLauf = name == "leer"
-    if istLeerLauf:
+    if name == "leer":
         fach = None
         if anzahl is None:
             anzahl = 50
@@ -81,10 +84,6 @@ def lerneFarbe(name, fach=None, anzahl=None, stoppNachLeer=10):
             print("Fach angeben, z.B. lerneFarbe('%s', fach=5)" % name)
             return
 
-    leer = None if istLeerLauf else _ladeLeer()
-    if leer is None and not istLeerLauf and stoppNachLeer:
-        print("Keine Leer-Referenz (zuerst lerneFarbe('leer')), Auto-Stopp aus. Beenden mit Ctrl-C.")
-
     try:
         farbeId = _post({"aktion": "farbe_start", "messlauf_id": messlaufId, "name": name, "fach": fach})["farbe_id"]
     except Exception as e:
@@ -93,40 +92,37 @@ def lerneFarbe(name, fach=None, anzahl=None, stoppNachLeer=10):
     if fach is not None:
         servoObj.setBin(fach)
 
-    alleMessungen = []  # nur für die Leer-Referenz
     perle = 0
-    leerInFolge = 0
     scheibe.start()
     try:
         while anzahl is None or perle < anzahl:
             messungen = scheibe.miss()
             _sendePerle(farbeId, perle, messungen)
-            if istLeerLauf:
-                alleMessungen.extend(messungen)
-            elif leer is not None and _istLeer(messungen, leer):
-                leerInFolge += 1
-            else:
-                leerInFolge = 0
-            print(name, perle, messungen[0], "(leer?)" if leerInFolge else "")
+            print(name, perle, messungen[0])
             perle += 1
-
             scheibe.weiter()
-            if stoppNachLeer and leerInFolge >= stoppNachLeer:
-                print(leerInFolge, "leere Löcher in Folge, Becher ist leer")
-                break
     except KeyboardInterrupt:
         print("Abgebrochen")
 
-    if istLeerLauf and len(alleMessungen) > 1:
-        _speichereLeer(alleMessungen)
+    _sendePuffer(farbeId)
     print(name, ":", perle, "Perlen aufgezeichnet")
     nachsenden()
 
 
+# sammelt Perlen und schickt sie paketweise
 def _sendePerle(farbeId, perle, messungen):
-    global fehlerInFolge
-    daten = {"aktion": "perlen", "farbe_id": farbeId, "perlen": [{"perle": perle, "messungen": messungen}]}
-    # nach 3 Fehlern in Folge nicht mehr bei jeder Perle aufs Timeout warten
+    puffer.append({"perle": perle, "messungen": messungen})
+    if len(puffer) >= PERLEN_PRO_POST:
+        _sendePuffer(farbeId)
+
+
+def _sendePuffer(farbeId):
+    global fehlerInFolge, puffer
+    if not puffer:
+        return
+    daten = {"aktion": "perlen", "farbe_id": farbeId, "perlen": puffer}
+    puffer = []
+    # nach 3 Fehlern in Folge nicht mehr bei jedem Paket aufs Timeout warten
     if fehlerInFolge < 3:
         try:
             _post(daten)
@@ -134,7 +130,7 @@ def _sendePerle(farbeId, perle, messungen):
             return
         except Exception as e:
             fehlerInFolge += 1
-            print("Senden fehlgeschlagen, speichere lokal:", e)
+            print("Senden fehlgeschlagen (frei: %d Bytes), speichere lokal:" % gc.mem_free(), e)
     with open(OFFEN_DATEI, "a") as f:
         f.write(json.dumps(daten) + "\n")
 
@@ -164,29 +160,3 @@ def nachsenden():
         os.remove(OFFEN_DATEI)
     print("Nachgesendet:", gesendet, "- noch offen:", len(rest))
 
-
-# Leer-Referenz nur für den Auto-Stopp; das eigentliche Aussortieren leerer
-# Löcher macht train_model.py am PC
-def _speichereLeer(alleMessungen):
-    n = len(alleMessungen)
-    mittel = [sum(m[i] for m in alleMessungen) / n for i in range(4)]
-    streuung = [max(5, (sum((m[i] - mittel[i]) ** 2 for m in alleMessungen) / (n - 1)) ** 0.5) for i in range(4)]
-    with open(LEER_DATEI, "w") as f:
-        json.dump({"mittel": mittel, "streuung": streuung}, f)
-    print("Leer-Referenz gespeichert:", [int(x) for x in mittel])
-
-
-def _ladeLeer():
-    try:
-        with open(LEER_DATEI) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
-def _istLeer(messungen, leer):
-    for i in range(4):
-        wert = sum(m[i] for m in messungen) / len(messungen)
-        if abs(wert - leer["mittel"][i]) > 4 * leer["streuung"][i]:
-            return False
-    return True

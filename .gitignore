@@ -3,8 +3,7 @@ boot.py
 zugangsdaten.py
 server/config.php
 
-# vom ESP32 im Training erzeugt
-leer.json
+# vom ESP32 im Training erzeugt (nicht gesendete Messungen)
 offen.jsonl
 
 # Rohdaten-Kopie von pc/train_model.py
