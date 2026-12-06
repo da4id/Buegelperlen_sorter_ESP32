@@ -3,12 +3,18 @@
 # ausgewertet, das macht train_model.py am PC (inkl. leere Löcher aussortieren).
 # Server-Adresse und Schlüssel in zugangsdaten.py.
 #
+# Während eines Laufs sammelt das Gerät die Messungen nur in offen.jsonl auf dem Flash
+# und lädt sie am Ende hoch, damit das Netz die Messung nicht bremst. Klappt das
+# Hochladen nicht (zu wenig Speicher für HTTPS): ESP32 neu starten und gleich
+# training.nachsenden() aufrufen, dann ist am meisten Speicher frei.
+#
 # In main.py MODUS = "training" setzen, dann im (Web)REPL:
 #   import training
 #   training.starteLauf("schwarz-8", "erster Versuch")
 #   training.lerneFarbe("leer", anzahl=50)       # Becher leer
 #   training.lerneFarbe("gelb")                  # nur gelbe Perlen im Becher, beenden mit Ctrl-C
 #   training.lerneFarbe("blau_hell", fach=5)     # eigener Ton, gleiches Fach wie blau
+import esp32
 import gc
 import json
 import os
@@ -28,13 +34,23 @@ except ImportError:
     raise ImportError("zugangsdaten.py fehlt: Vorlage zugangsdaten.example.py kopieren und ausfüllen")
 
 OFFEN_DATEI = "offen.jsonl"
-PERLEN_PRO_POST = 10  # jede HTTPS-Verbindung kostet auf dem ESP32 viel Speicher und 1-3 s
+REST_DATEI = "offen.tmp"
+PERLEN_PRO_PAKET = 25  # pro Zeile in offen.jsonl und pro Request; jede HTTPS-Verbindung kostet viel Speicher
 
 servoObj = servo.Servo()
 
 messlaufId = None
-fehlerInFolge = 0
 puffer = []
+
+
+# gc.mem_free() kennt nur den Python-Speicher, HTTPS braucht den Systemspeicher
+def _speicherInfo():
+    frei = groesster = 0
+    for gesamt, freiBereich, block, minimum in esp32.idf_heap_info(esp32.HEAP_DATA):
+        frei += freiBereich
+        groesster = max(groesster, block)
+    return "Python frei %d KB, System frei %d KB, grösster Block %d KB" % (
+        gc.mem_free() // 1024, frei // 1024, groesster // 1024)
 
 
 def _post(daten):
@@ -52,10 +68,23 @@ def _post(daten):
         r.close()  # sonst bleiben Sockets offen und der Speicher läuft voll
 
 
+# zwei Versuche, einzelne Timeouts und Speicherengpässe beim Verbindungsaufbau kommen vor
+def _postMitWiederholung(daten):
+    for _ in range(2):
+        start = time.ticks_ms()
+        try:
+            return _post(daten)
+        except Exception as e:
+            fehler = e
+            print("Senden fehlgeschlagen nach %.1f s (%s):"
+                  % (time.ticks_diff(time.ticks_ms(), start) / 1000, _speicherInfo()), e)
+    raise fehler
+
+
 def starteLauf(aufbau, bemerkung=""):
     global messlaufId
     try:
-        antwort = _post({
+        antwort = _postMitWiederholung({
             "aktion": "lauf_start",
             "aufbau": aufbau,
             "gain": scheibe.colorObj.tcs.getGain(),
@@ -70,7 +99,7 @@ def starteLauf(aufbau, bemerkung=""):
     nachsenden()
 
 
-# misst Loch für Loch und schickt alles an die Datenbank, bis anzahl erreicht ist oder Ctrl-C
+# misst Loch für Loch bis anzahl erreicht ist oder Ctrl-C, danach wird alles hochgeladen
 def lerneFarbe(name, fach=None, anzahl=None):
     if messlaufId is None:
         print("Zuerst starteLauf(...) aufrufen")
@@ -86,7 +115,8 @@ def lerneFarbe(name, fach=None, anzahl=None):
             return
 
     try:
-        farbeId = _post({"aktion": "farbe_start", "messlauf_id": messlaufId, "name": name, "fach": fach})["farbe_id"]
+        farbeId = _postMitWiederholung(
+            {"aktion": "farbe_start", "messlauf_id": messlaufId, "name": name, "fach": fach})["farbe_id"]
     except Exception as e:
         print("Server nicht erreichbar, Farbe nicht gestartet:", e)
         return
@@ -98,71 +128,56 @@ def lerneFarbe(name, fach=None, anzahl=None):
     try:
         while anzahl is None or perle < anzahl:
             messungen = scheibe.miss()
-            _sendePerle(farbeId, perle, messungen)
+            puffer.append({"perle": perle, "messungen": messungen})
+            if len(puffer) >= PERLEN_PRO_PAKET:
+                _speicherePaket(farbeId)
             print(name, perle, messungen[0])
             perle += 1
             scheibe.weiter()
     except KeyboardInterrupt:
         print("Abgebrochen")
 
-    _sendePuffer(farbeId)
+    _speicherePaket(farbeId)
     print(name, ":", perle, "Perlen aufgezeichnet")
     nachsenden()
 
 
-# sammelt Perlen und schickt sie paketweise
-def _sendePerle(farbeId, perle, messungen):
-    puffer.append({"perle": perle, "messungen": messungen})
-    if len(puffer) >= PERLEN_PRO_POST:
-        _sendePuffer(farbeId)
-
-
-def _sendePuffer(farbeId):
-    global fehlerInFolge, puffer
+def _speicherePaket(farbeId):
+    global puffer
     if not puffer:
         return
-    daten = {"aktion": "perlen", "farbe_id": farbeId, "perlen": puffer}
-    puffer = []
-    # nach 3 Fehlern in Folge nicht mehr bei jedem Paket aufs Timeout warten
-    if fehlerInFolge < 3:
-        for _ in range(2):  # einzelne Timeouts: einmal sofort wiederholen
-            start = time.ticks_ms()
-            try:
-                _post(daten)
-                fehlerInFolge = 0
-                print(len(daten["perlen"]), "Perlen gesendet in %.1f s" % (time.ticks_diff(time.ticks_ms(), start) / 1000))
-                return
-            except Exception as e:
-                print("Senden fehlgeschlagen nach %.1f s (frei: %d Bytes):"
-                      % (time.ticks_diff(time.ticks_ms(), start) / 1000, gc.mem_free()), e)
-        fehlerInFolge += 1
-        print("Paket lokal gespeichert, wird später nachgesendet")
     with open(OFFEN_DATEI, "a") as f:
-        f.write(json.dumps(daten) + "\n")
+        f.write(json.dumps({"aktion": "perlen", "farbe_id": farbeId, "perlen": puffer}) + "\n")
+    puffer = []
 
 
+# lädt offen.jsonl Zeile für Zeile hoch; was nicht durchgeht, bleibt für den nächsten Versuch
 def nachsenden():
-    global fehlerInFolge
-    fehlerInFolge = 0
     try:
-        with open(OFFEN_DATEI) as f:
-            zeilen = f.readlines()
+        os.stat(OFFEN_DATEI)
     except OSError:
         return
-    gesendet = 0
-    for zeile in zeilen:
-        try:
-            _post(json.loads(zeile))
-        except Exception as e:
-            print("Nachsenden fehlgeschlagen:", e)
-            break
-        gesendet += 1
-    rest = zeilen[gesendet:]
-    if rest:
-        with open(OFFEN_DATEI, "w") as f:
-            for zeile in rest:
-                f.write(zeile)
+    gesendet = offen = 0
+    with open(OFFEN_DATEI) as quelle, open(REST_DATEI, "w") as rest:
+        for zeile in quelle:
+            if not offen:
+                start = time.ticks_ms()
+                try:
+                    daten = json.loads(zeile)
+                    _postMitWiederholung(daten)
+                    gesendet += 1
+                    print(len(daten["perlen"]), "Perlen hochgeladen in %.1f s"
+                          % (time.ticks_diff(time.ticks_ms(), start) / 1000))
+                    continue
+                except Exception as e:
+                    print("Hochladen abgebrochen:", e)
+            rest.write(zeile)
+            offen += 1
+    os.remove(OFFEN_DATEI)
+    if offen:
+        os.rename(REST_DATEI, OFFEN_DATEI)
+        print("Hochgeladen:", gesendet, "Pakete - noch offen:", offen,
+              "-> später nochmals training.nachsenden(), am besten direkt nach einem Neustart")
     else:
-        os.remove(OFFEN_DATEI)
-    print("Nachgesendet:", gesendet, "- noch offen:", len(rest))
-
+        os.remove(REST_DATEI)
+        print("Hochgeladen:", gesendet, "Pakete - alles in der Datenbank")
