@@ -18,6 +18,11 @@ if not sta_if.isconnected():
     while not sta_if.isconnected() and time.ticks_diff(time.ticks_ms(), start) < WARTEZEIT_S * 1000:
         time.sleep_ms(200)
 
+try:
+    sta_if.config(pm=sta_if.PM_NONE)  # WLAN-Energiesparmodus aus, sonst sporadische Timeouts
+except (AttributeError, ValueError):
+    pass  # ältere Firmware
+
 if sta_if.isconnected():
     print('network config:', sta_if.ifconfig())
 else:

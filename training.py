@@ -12,6 +12,7 @@
 import gc
 import json
 import os
+import time
 
 import scheibe
 import servo
@@ -124,13 +125,18 @@ def _sendePuffer(farbeId):
     puffer = []
     # nach 3 Fehlern in Folge nicht mehr bei jedem Paket aufs Timeout warten
     if fehlerInFolge < 3:
-        try:
-            _post(daten)
-            fehlerInFolge = 0
-            return
-        except Exception as e:
-            fehlerInFolge += 1
-            print("Senden fehlgeschlagen (frei: %d Bytes), speichere lokal:" % gc.mem_free(), e)
+        for _ in range(2):  # einzelne Timeouts: einmal sofort wiederholen
+            start = time.ticks_ms()
+            try:
+                _post(daten)
+                fehlerInFolge = 0
+                print(len(daten["perlen"]), "Perlen gesendet in %.1f s" % (time.ticks_diff(time.ticks_ms(), start) / 1000))
+                return
+            except Exception as e:
+                print("Senden fehlgeschlagen nach %.1f s (frei: %d Bytes):"
+                      % (time.ticks_diff(time.ticks_ms(), start) / 1000, gc.mem_free()), e)
+        fehlerInFolge += 1
+        print("Paket lokal gespeichert, wird später nachgesendet")
     with open(OFFEN_DATEI, "a") as f:
         f.write(json.dumps(daten) + "\n")
 
