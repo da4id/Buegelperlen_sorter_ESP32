@@ -1,12 +1,11 @@
 # Trainingsmodus: eine Farbe nach der anderen durch die Maschine lassen und alle
 # Messungen an die Datenbank schicken (server/api.php). Auf dem Gerät wird nichts
 # ausgewertet, das macht train_model.py am PC (inkl. leere Löcher aussortieren).
-# Server-Adresse und Schlüssel in zugangsdaten.py.
+# Server-Adresse und Geräteschlüssel in zugangsdaten.py (http, HTTPS braucht zu viel Speicher).
 #
-# Während eines Laufs sammelt das Gerät die Messungen nur in offen.jsonl auf dem Flash
-# und lädt sie am Ende hoch, damit das Netz die Messung nicht bremst. Klappt das
-# Hochladen nicht (zu wenig Speicher für HTTPS): ESP32 neu starten und gleich
-# training.nachsenden() aufrufen, dann ist am meisten Speicher frei.
+# Messlauf und Farbe werden direkt in der Datenbank angelegt, die Perlen gehen in Paketen
+# zu 25 weg. Ist der Server nicht erreichbar, landen die Pakete in offen.jsonl und werden
+# am Ende der Farbe, bei starteLauf/fortsetzen oder mit training.nachsenden() nachgeschickt.
 #
 # In main.py MODUS = "training" setzen, dann im (Web)REPL:
 #   import training
@@ -14,6 +13,9 @@
 #   training.lerneFarbe("leer", anzahl=50)       # Becher leer
 #   training.lerneFarbe("gelb")                  # nur gelbe Perlen im Becher, beenden mit Ctrl-C
 #   training.lerneFarbe("blau_hell", fach=5)     # eigener Ton, gleiches Fach wie blau
+# nach einem Neustart im selben Messlauf weitermachen:
+#   training.fortsetzen(6)
+#   training.lerneFarbe("rot")
 import esp32
 import gc
 import json
@@ -35,12 +37,13 @@ except ImportError:
 
 OFFEN_DATEI = "offen.jsonl"
 REST_DATEI = "offen.tmp"
-PERLEN_PRO_PAKET = 25  # pro Zeile in offen.jsonl und pro Request; jede HTTPS-Verbindung kostet viel Speicher
+PERLEN_PRO_PAKET = 25  # pro Request bzw. pro Zeile in offen.jsonl
 
 servoObj = servo.Servo()
 
 messlaufId = None
 puffer = []
+netzOk = True  # nach einem gescheiterten Paket geht der Rest der Farbe direkt in die Datei
 
 
 # gc.mem_free() kennt nur den Python-Speicher, HTTPS braucht den Systemspeicher
@@ -54,7 +57,7 @@ def _speicherInfo():
 
 
 def _post(daten):
-    gc.collect()  # der TLS-Handshake braucht viel zusammenhängenden Speicher
+    gc.collect()
     kopf = {"X-Api-Key": zugangsdaten.API_KEY}
     try:
         r = requests.post(zugangsdaten.API_URL, json=daten, headers=kopf, timeout=10)
@@ -68,7 +71,7 @@ def _post(daten):
         r.close()  # sonst bleiben Sockets offen und der Speicher läuft voll
 
 
-# zwei Versuche, einzelne Timeouts und Speicherengpässe beim Verbindungsaufbau kommen vor
+# zwei Versuche, einzelne Timeouts kommen vor
 def _postMitWiederholung(daten):
     for _ in range(2):
         start = time.ticks_ms()
@@ -92,15 +95,25 @@ def starteLauf(aufbau, bemerkung=""):
             "bemerkung": bemerkung,
         })
     except Exception as e:
-        print("Server nicht erreichbar, Messlauf nicht gestartet:", e)
+        print("Messlauf nicht gestartet:", e)
         return
     messlaufId = antwort["messlauf_id"]
     print("Messlauf", messlaufId, "gestartet")
     nachsenden()
 
 
-# misst Loch für Loch bis anzahl erreicht ist oder Ctrl-C, danach wird alles hochgeladen
+# nach einem Neustart im bestehenden Messlauf weitermachen (Nummer aus starteLauf
+# oder train_model.py --uebersicht); gibt es ihn nicht, lehnt der Server lerneFarbe ab
+def fortsetzen(nummer):
+    global messlaufId
+    messlaufId = nummer
+    print("Weitere Farben kommen in Messlauf", messlaufId)
+    nachsenden()
+
+
+# misst Loch für Loch bis anzahl erreicht ist oder Ctrl-C
 def lerneFarbe(name, fach=None, anzahl=None):
+    global netzOk
     if messlaufId is None:
         print("Zuerst starteLauf(...) aufrufen")
         return
@@ -118,11 +131,12 @@ def lerneFarbe(name, fach=None, anzahl=None):
         farbeId = _postMitWiederholung(
             {"aktion": "farbe_start", "messlauf_id": messlaufId, "name": name, "fach": fach})["farbe_id"]
     except Exception as e:
-        print("Server nicht erreichbar, Farbe nicht gestartet:", e)
+        print("Farbe nicht gestartet:", e)
         return
     if fach is not None:
         servoObj.setBin(fach)
 
+    netzOk = True
     perle = 0
     scheibe.start()
     try:
@@ -130,25 +144,34 @@ def lerneFarbe(name, fach=None, anzahl=None):
             messungen = scheibe.miss()
             puffer.append({"perle": perle, "messungen": messungen})
             if len(puffer) >= PERLEN_PRO_PAKET:
-                _speicherePaket(farbeId)
+                _sendePaket(farbeId)
             print(name, perle, messungen[0])
             perle += 1
             scheibe.weiter()
     except KeyboardInterrupt:
         print("Abgebrochen")
 
-    _speicherePaket(farbeId)
+    _sendePaket(farbeId)
     print(name, ":", perle, "Perlen aufgezeichnet")
     nachsenden()
 
 
-def _speicherePaket(farbeId):
-    global puffer
+# schickt die gesammelten Perlen; klappt das nicht, kommen sie in offen.jsonl
+def _sendePaket(farbeId):
+    global puffer, netzOk
     if not puffer:
         return
-    with open(OFFEN_DATEI, "a") as f:
-        f.write(json.dumps({"aktion": "perlen", "farbe_id": farbeId, "perlen": puffer}) + "\n")
+    daten = {"aktion": "perlen", "farbe_id": farbeId, "perlen": puffer}
     puffer = []
+    if netzOk:
+        try:
+            _postMitWiederholung(daten)
+            return
+        except Exception:
+            netzOk = False
+            print("Server nicht erreichbar, die Perlen dieser Farbe kommen in", OFFEN_DATEI)
+    with open(OFFEN_DATEI, "a") as f:
+        f.write(json.dumps(daten) + "\n")
 
 
 # lädt offen.jsonl Zeile für Zeile hoch; was nicht durchgeht, bleibt für den nächsten Versuch
@@ -176,8 +199,7 @@ def nachsenden():
     os.remove(OFFEN_DATEI)
     if offen:
         os.rename(REST_DATEI, OFFEN_DATEI)
-        print("Hochgeladen:", gesendet, "Pakete - noch offen:", offen,
-              "-> später nochmals training.nachsenden(), am besten direkt nach einem Neustart")
+        print("Hochgeladen:", gesendet, "Pakete - noch offen:", offen, "-> später nochmals training.nachsenden()")
     else:
         os.remove(REST_DATEI)
         print("Hochgeladen:", gesendet, "Pakete - alles in der Datenbank")

@@ -1,6 +1,8 @@
 <?php
 // Schnittstelle fuer die Trainingsdaten des Perlensortierers.
-// Jede Anfrage braucht den Header  X-Api-Key: <API_KEY aus config.php>
+// Jede Anfrage braucht den Header  X-Api-Key: <Schluessel aus config.php>
+//   API_KEY_GERAET  ESP32: darf nur anlegen (POST), auch ueber HTTP, weil HTTPS auf dem ESP32 zu viel Speicher braucht
+//   API_KEY         PC: darf alles, aber nur ueber HTTPS
 //
 // POST (JSON):
 //   {"aktion": "lauf_start", "aufbau": "schwarz-8", "gain": 16, "integration_ms": 154, "bemerkung": "..."}
@@ -167,8 +169,16 @@ function export($db)
 }
 
 $schluessel = isset($_SERVER['HTTP_X_API_KEY']) ? $_SERVER['HTTP_X_API_KEY'] : '';
-if (!hash_equals(API_KEY, $schluessel)) {
+$istPc = hash_equals(API_KEY, $schluessel);
+$istGeraet = defined('API_KEY_GERAET') && hash_equals(API_KEY_GERAET, $schluessel);
+if (!$istPc && !$istGeraet) {
     antwort(403, ['fehler' => 'Ungueltiger API-Schluessel']);
+}
+$https = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && $_SERVER['HTTPS'] !== 'off')
+    || (isset($_SERVER['REQUEST_SCHEME']) && $_SERVER['REQUEST_SCHEME'] === 'https')
+    || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443);
+if ($istPc && !$https) {
+    antwort(403, ['fehler' => 'Der PC-Schluessel ist nur ueber HTTPS erlaubt']);
 }
 
 try {
@@ -178,6 +188,9 @@ try {
     ]);
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        if (!$istPc) {
+            antwort(403, ['fehler' => 'Abrufen nur mit dem PC-Schluessel']);
+        }
         if (isset($_GET['uebersicht'])) {
             uebersicht($db);
         }
@@ -207,6 +220,6 @@ try {
     }
 } catch (PDOException $e) {
     error_log('Perlensortierer api.php: ' . $e->getMessage());
-    // Details sieht nur, wer den API-Schluessel hat (Pruefung oben)
-    antwort(500, ['fehler' => 'Datenbankfehler', 'detail' => $e->getMessage()]);
+    // Details nur fuer den PC-Schluessel, der Geraeteschluessel geht evtl. unverschluesselt uebers Netz
+    antwort(500, $istPc ? ['fehler' => 'Datenbankfehler', 'detail' => $e->getMessage()] : ['fehler' => 'Datenbankfehler']);
 }
