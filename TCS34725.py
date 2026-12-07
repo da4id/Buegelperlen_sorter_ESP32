@@ -151,12 +151,16 @@ class TCS34725:
         val = bool(val)
         if self._active == val:
             return
-        self._active = val
+        # Merker so setzen, dass ein Abbruch (Ctrl-C) mittendrin nie "aktiv" hinterlässt,
+        # während der Sensor gar nicht misst; sonst wartet color_raw endlos
+        if not val:
+            self._active = False
         enable = self._read_u8(_REGISTER_ENABLE)
         if val:
             self._write_u8(_REGISTER_ENABLE, enable | _ENABLE_PON)
             time.sleep(0.003)
             self._write_u8(_REGISTER_ENABLE, enable | _ENABLE_PON | _ENABLE_AEN)
+            self._active = True
         else:
             self._write_u8(_REGISTER_ENABLE, enable & ~(_ENABLE_AEN))
 
@@ -219,8 +223,12 @@ class TCS34725:
         """
         was_active = self.getActive()
         self.setActive(True)
-        while not self._valid():
-            time.sleep_ms(int((self._integration_time + 1)))
+        if not self._warteAufMessung():
+            # Sensor einmal neu einschalten, dann Fehler statt endlos warten
+            self._active = False
+            self.setActive(True)
+            if not self._warteAufMessung():
+                raise OSError("Farbsensor liefert keine Messung")
         data = tuple(
             self._read_u16(reg)
             for reg in (
@@ -234,6 +242,14 @@ class TCS34725:
 
         # self.clearValid()
         return data
+
+    # wartet bis etwa 1 s auf eine fertige Messung
+    def _warteAufMessung(self):
+        for _ in range(int(1000 / (self._integration_time + 1)) + 1):
+            if self._valid():
+                return True
+            time.sleep_ms(int((self._integration_time + 1)))
+        return self._valid()
 
     def color_raw_schnell(self):
         """Wie color_raw, aber ohne die 20-ms-Pausen und mit einem einzigen
