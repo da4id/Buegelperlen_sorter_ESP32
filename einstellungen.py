@@ -5,9 +5,12 @@
 # daraus ergeben sich Lochzahl und Abstand Sensor -> Auswurf.
 SCHRITTE_PRO_UMDREHUNG = 1600   # 200-Schritt-Motor mit 1/8-Mikroschritten (stepSize 3)
 AUSWURF_WINKEL = 90             # Sensor bei 9 Uhr, Auswurf bei 12 Uhr
-# Schritte ab Mitte des Hall-Fensters, bis das Loch genau unter dem Sensor ist (negativ = früher).
-# Die 4 Messungen liegen symmetrisch darum: 6 und 2 Schritte davor, 2 und 6 danach.
-LOCH_VERSATZ = 8  # Perle liegt wegen der Schwerkraft tiefer im Loch (Lauf 8: weiss am hellsten bei ca. +11)
+# Schritte ab Mitte des Hall-Fensters, bis die Perle genau unter dem Sensor ist (negativ = früher).
+# Die Perle liegt wegen der Schwerkraft tiefer im Loch: Lauf 9 war bei +6..+7 am hellsten.
+LOCH_VERSATZ = 7
+# Schritte zwischen den 4 Messungen (gerade Zahl), symmetrisch um LOCH_VERSATZ verteilt.
+# 2 -> Messungen bei +4, +6, +8, +10; in Lauf 9 waren +6 und +10 am gleichmässigsten.
+MESS_ABSTAND = 2
 stepSize = 3
 stepTime = 5
 

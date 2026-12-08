@@ -58,7 +58,8 @@ def vermesse():
 def messePerle():
     stepper.moveToNextStop(e.stepSize, e.stepTime, schritteProLoch + 50)
     loch = fenster // 2 + e.LOCH_VERSATZ
-    messpunkte = (loch - 6, loch - 2, loch + 2, loch + 6)
+    halb = e.MESS_ABSTAND // 2
+    messpunkte = (loch - 3 * halb, loch - halb, loch + halb, loch + 3 * halb)
     messungen = []
     schritte = 0
     while stepper.pos.value() == 0:
