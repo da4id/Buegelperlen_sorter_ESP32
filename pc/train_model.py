@@ -137,13 +137,15 @@ def abstand(mu, ic, perle):
     return np.sqrt(np.einsum("ij,jk,ik->i", d, ic, d).mean())
 
 
-def bereinige(klassen):
+def bereinige(klassen, fach):
     behalten = {name: list(perlen) for name, perlen in klassen.items()}
     leerEntfernt = Counter()
     if "leer" in klassen and len(klassen["leer"]) >= MIN_PERLEN:
         leerModell = fitte(klassen["leer"])
         for name in behalten:
-            if name == "leer" or len(behalten[name]) < MIN_PERLEN:
+            # Farben im Fach von leer (schwarz) nicht filtern: dunkle schwarze Perlen sehen aus wie
+            # leere Loecher, und ein leeres Loch im Schwarz-Lauf gehoert ohnehin ins selbe Fach
+            if name == "leer" or fach[name] == LEER_FACH or len(behalten[name]) < MIN_PERLEN:
                 continue
             eigenesModell = fitte(behalten[name])
             vorher = len(behalten[name])
@@ -220,7 +222,7 @@ def main():
     print("%d Messungen aus Lauf %s" % (len(zeilen), ", ".join(map(str, laeufe))))
 
     klassen, fach = gruppiere(zeilen)
-    behalten = bereinige(klassen)
+    behalten = bereinige(klassen, fach)
     namen = sorted(behalten)
     if len(namen) < 2:
         sys.exit("Mindestens zwei Farben noetig")
