@@ -141,7 +141,7 @@ def lerneFarbe(name, fach=None, anzahl=None):
         while anzahl is None or perle < anzahl:
             messungen = scheibe.miss()
             _sendePerle(farbeId, perle, messungen)
-            print(name, perle, messungen[0])
+            print(name, perle, messungen[0], "|", _speicherInfo())
             perle += 1
             scheibe.weiter()
     except KeyboardInterrupt:
