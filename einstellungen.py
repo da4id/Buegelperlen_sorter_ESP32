@@ -7,7 +7,7 @@ SCHRITTE_PRO_UMDREHUNG = 1600   # 200-Schritt-Motor mit 1/8-Mikroschritten (step
 AUSWURF_WINKEL = 90             # Sensor bei 9 Uhr, Auswurf bei 12 Uhr
 # Schritte ab Mitte des Hall-Fensters, bis das Loch genau unter dem Sensor ist (negativ = früher).
 # Die 4 Messungen liegen symmetrisch darum: 6 und 2 Schritte davor, 2 und 6 danach.
-LOCH_VERSATZ = 0
+LOCH_VERSATZ = 8  # Perle liegt wegen der Schwerkraft tiefer im Loch (Lauf 8: weiss am hellsten bei ca. +11)
 stepSize = 3
 stepTime = 5
 
