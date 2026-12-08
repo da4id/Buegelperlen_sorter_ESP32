@@ -63,6 +63,10 @@ def messePerle():
     messungen = []
     schritte = 0
     while stepper.pos.value() == 0:
+        if schritte >= fenster * 2:
+            # Scheibe klemmt im Fenster: abbrechen, miss() dreht zurück und misst neu
+            print("Scheibe klemmt, drehe zurück")
+            return None
         if schritte in messpunkte:
             messungen.append(list(colorObj.readColorRgbc()))
         stepper.doStep(e.stepSize, e.stepTime, True)
