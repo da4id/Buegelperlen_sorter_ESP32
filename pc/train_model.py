@@ -27,6 +27,8 @@ from collections import Counter, defaultdict
 import numpy as np
 
 AUSREISSER_SIGMA = 4.0
+LEER_FACH = 0  # wie einstellungen.LEER_FACH auf dem ESP32: leere Loecher kommen ins Fach von schwarz
+ERSTE_PERLEN_WEGLASSEN = 2  # die ersten Loecher jeder Farbe sind oft noch leer, die Perlen rutschen erst nach
 MIN_PERLEN = 10
 FOLDS = 5
 
@@ -95,6 +97,8 @@ def gruppiere(zeilen):
     perlen = defaultdict(list)
     info = {}
     for z in zeilen:
+        if int(z["perle"]) < ERSTE_PERLEN_WEGLASSEN:
+            continue
         schluessel = (int(z["farbe_id"]), int(z["perle"]))
         perlen[schluessel].append((int(z["r"]), int(z["g"]), int(z["b"])))
         info[schluessel] = (z["farbe"], int(z["fach"]) if z["fach"] != "" else None)
@@ -166,8 +170,9 @@ def bereinige(klassen):
     return behalten
 
 
-def bewerte(behalten, namen):
-    # Kreuzvalidierung ueber Perlen: jede Perle wird mit einem Modell ohne sie selbst klassifiziert
+def bewerte(behalten, namen, faecher):
+    # Kreuzvalidierung ueber Perlen: jede Perle wird mit einem Modell ohne sie selbst klassifiziert.
+    # Marge wie auf dem ESP32: Abstand zur besten Farbe mit anderem Fach
     zufall = np.random.default_rng(1)
     falten = {name: zufall.permutation(len(behalten[name])) % FOLDS for name in namen}
     wahr, vorhergesagt, marge = [], [], []
@@ -177,10 +182,11 @@ def bewerte(behalten, namen):
             for p, f in zip(behalten[name], falten[name]):
                 if f == k:
                     punkte = perlenPunkte(modell, p)
-                    sortiert = np.sort(punkte)
+                    beste = int(punkte.argmax())
+                    andere = [punkte[j] for j in range(len(namen)) if faecher[j] != faecher[beste]]
                     wahr.append(i)
-                    vorhergesagt.append(int(punkte.argmax()))
-                    marge.append(sortiert[-1] - sortiert[-2])
+                    vorhergesagt.append(beste)
+                    marge.append(punkte[beste] - max(andere) if andere else np.inf)
     return np.array(wahr), np.array(vorhergesagt), np.array(marge)
 
 
@@ -219,15 +225,18 @@ def main():
     if len(namen) < 2:
         sys.exit("Mindestens zwei Farben noetig")
 
-    wahr, vorhergesagt, marge = bewerte(behalten, namen)
+    faecher = [fach[n] if fach[n] is not None else LEER_FACH for n in namen]
+    wahr, vorhergesagt, marge = bewerte(behalten, namen, faecher)
     zeigeKonfusion(namen, wahr, vorhergesagt)
+    imFach = np.array([faecher[w] == faecher[v] for w, v in zip(wahr, vorhergesagt)])
     print("\nRichtig erkannt: %.1f %% von %d Perlen" % (np.mean(wahr == vorhergesagt) * 100, len(wahr)))
-    print("Unsichere Perlen aussortieren (Abstand bester - zweitbester Score):")
+    print("Im richtigen Fach: %.1f %% (leer zaehlt als Fach %s)" % (np.mean(imFach) * 100, LEER_FACH))
+    print("Unsichere Perlen aussortieren (Abstand zur besten Farbe mit anderem Fach):")
     for prozent in (2, 5, 10):
         schwelle = np.percentile(marge, prozent)
         sicher = marge >= schwelle
-        print("  %2d %% aussortiert (Schwelle %.2f): %.1f %% der uebrigen richtig"
-              % (prozent, schwelle, np.mean(wahr[sicher] == vorhergesagt[sicher]) * 100))
+        print("  %2d %% aussortiert (Schwelle %.2f): %.1f %% der uebrigen im richtigen Fach"
+              % (prozent, schwelle, np.mean(imFach[sicher]) * 100))
 
     klassenDaten = []
     for name in namen:
