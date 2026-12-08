@@ -29,6 +29,7 @@ import numpy as np
 AUSREISSER_SIGMA = 4.0
 LEER_FACH = 0  # wie einstellungen.LEER_FACH auf dem ESP32: leere Loecher kommen ins Fach von schwarz
 ERSTE_PERLEN_WEGLASSEN = 2  # die ersten Loecher jeder Farbe sind oft noch leer, die Perlen rutschen erst nach
+FEHLER_KOSTEN = 5  # eine Perle im falschen Fach ist so schlimm wie 5 Perlen im Ausschuss
 MIN_PERLEN = 10
 FOLDS = 5
 
@@ -192,6 +193,18 @@ def bewerte(behalten, namen, faecher):
     return np.array(wahr), np.array(vorhergesagt), np.array(marge)
 
 
+def bestimmeSchwelle(marge, imFach):
+    # Schwelle fuer "unsicher" aus den tatsaechlichen Verwechslungen: ein falsches Fach kostet FEHLER_KOSTEN,
+    # eine unnoetig aussortierte Perle 1. Ohne Verwechslungen ergibt das 0, also kein Ausschuss.
+    kandidaten = [0.0] + [m + 1e-6 for m in np.unique(marge[np.isfinite(marge)])]
+    besteKosten, besteSchwelle = None, 0.0
+    for schwelle in kandidaten:
+        kosten = FEHLER_KOSTEN * np.sum(~imFach & (marge >= schwelle)) + np.sum(imFach & (marge < schwelle))
+        if besteKosten is None or kosten < besteKosten:
+            besteKosten, besteSchwelle = kosten, schwelle
+    return float(besteSchwelle)
+
+
 def zeigeKonfusion(namen, wahr, vorhergesagt):
     breite = max(len(n) for n in namen)
     print("\nVerwechslungen (Zeile = echte Farbe, Spalte = erkannt):")
@@ -233,12 +246,16 @@ def main():
     imFach = np.array([faecher[w] == faecher[v] for w, v in zip(wahr, vorhergesagt)])
     print("\nRichtig erkannt: %.1f %% von %d Perlen" % (np.mean(wahr == vorhergesagt) * 100, len(wahr)))
     print("Im richtigen Fach: %.1f %% (leer zaehlt als Fach %s)" % (np.mean(imFach) * 100, LEER_FACH))
-    print("Unsichere Perlen aussortieren (Abstand zur besten Farbe mit anderem Fach):")
-    for prozent in (2, 5, 10):
-        schwelle = np.percentile(marge, prozent)
-        sicher = marge >= schwelle
-        print("  %2d %% aussortiert (Schwelle %.2f): %.1f %% der uebrigen im richtigen Fach"
-              % (prozent, schwelle, np.mean(imFach[sicher]) * 100))
+    schwelle = bestimmeSchwelle(marge, imFach)
+    ausschuss = marge < schwelle
+    print("\nSchwelle unsicher: %.2f (falsches Fach zaehlt %dx so viel wie Ausschuss)" % (schwelle, FEHLER_KOSTEN))
+    print("%-14s %8s %10s %14s" % ("Farbe", "Perlen", "Ausschuss", "falsches Fach"))
+    for i, name in enumerate(namen):
+        diese = wahr == i
+        print("%-14s %8d %9.1f%% %13.1f%%" % (name, np.sum(diese), np.mean(ausschuss[diese]) * 100,
+                                             np.mean(~imFach[diese] & ~ausschuss[diese]) * 100))
+    print("%-14s %8d %9.1f%% %13.1f%%" % ("gesamt", len(wahr), np.mean(ausschuss) * 100,
+                                         np.mean(~imFach & ~ausschuss) * 100))
 
     klassenDaten = []
     for name in namen:
@@ -257,7 +274,7 @@ def main():
         "laeufe": laeufe,
         "erstellt": time.strftime("%Y-%m-%d %H:%M"),
         "merkmale": "r/(r+g+b), b/(r+g+b), ln(r+g+b); Score gemittelt ueber die Messungen einer Perle",
-        "schwelle_unsicher": float(np.percentile(marge, 5)),
+        "schwelle_unsicher": schwelle,
         "klassen": klassenDaten,
     }
     with open(args.ausgabe, "w", encoding="utf-8") as f:
