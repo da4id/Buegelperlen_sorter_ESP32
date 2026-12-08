@@ -16,6 +16,8 @@ stepTime = 5
 
 # --- Sortieren ---
 AUSSCHUSS_FACH = -1         # Servo auf 0°, dorthin kommen unsichere Perlen
+LEER_FACH = 0               # leere Löcher wie schwarz: eine als leer verkannte schwarze Perle landet trotzdem
+                            # richtig, ein leeres Loch kostet nichts; None = Servo bleibt bei leer stehen
 NACHMESSEN = 1              # so oft wird eine unsichere Perle nochmals gemessen
 AUSWURF_PAUSE_MS = 300      # Mindestzeit nach einer Bewegung, bevor der Servo umstellt
 SCHNELL_LESEN = False       # True: Sensor ohne 20-ms-Pausen auslesen (zuerst testen)

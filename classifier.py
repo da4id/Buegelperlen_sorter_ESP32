@@ -4,6 +4,8 @@
 import json
 import math
 
+import einstellungen as e
+
 
 class Modell:
     def __init__(self, datei="model.json"):
@@ -12,11 +14,14 @@ class Modell:
                 daten = json.load(f)
         except OSError:
             raise OSError(datei + " fehlt: zuerst trainieren und mit pc/train_model.py rechnen")
-        self.klassen = [(k["name"], k["fach"], k["mu"], k["ic"], k["ld"]) for k in daten["klassen"]]
+        # leer hat im Modell kein Fach, beim Sortieren gilt LEER_FACH
+        self.klassen = [(k["name"], k["fach"] if k["fach"] is not None else e.LEER_FACH, k["mu"], k["ic"], k["ld"])
+                        for k in daten["klassen"]]
         self.schwelle = daten.get("schwelle_unsicher", 0)
         self.aufbau = daten.get("aufbau", "?")
 
-    # gibt (name, fach, marge) zurück; marge = Abstand zur zweitbesten Farbe, klein = unsicher
+    # gibt (name, fach, marge) zurück; marge = Abstand zur besten Farbe mit anderem Fach, klein = unsicher.
+    # Knapp zwischen zwei Farben mit gleichem Fach (z.B. leer und schwarz) ist also nicht unsicher.
     def bewerte(self, messungen):
         summe = [0.0] * len(self.klassen)
         for m in messungen:
@@ -33,14 +38,12 @@ class Modell:
                 summe[i] += -0.5 * (abstand + ld)
 
         besterIndex = 0
-        bester = zweiter = -1e30
-        for i, wert in enumerate(summe):
-            wert /= len(messungen)
-            if wert > bester:
-                zweiter = bester
-                bester = wert
+        for i in range(len(summe)):
+            if summe[i] > summe[besterIndex]:
                 besterIndex = i
-            elif wert > zweiter:
-                zweiter = wert
         name, fach = self.klassen[besterIndex][0], self.klassen[besterIndex][1]
-        return name, fach, bester - zweiter
+        zweiter = -1e30
+        for i in range(len(summe)):
+            if self.klassen[i][1] != fach and summe[i] > zweiter:
+                zweiter = summe[i]
+        return name, fach, (summe[besterIndex] - zweiter) / len(messungen)

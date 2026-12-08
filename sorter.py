@@ -44,7 +44,7 @@ def doSorting():
             # Servo auf das Fach der Perle, die bei der nächsten Bewegung bei 12 Uhr herausfällt
             warteschlange.append(fach)
             fachAuswurf = warteschlange.pop(0)
-            if fachAuswurf is not None:  # None = leeres Loch, Servo bleibt stehen
+            if fachAuswurf is not None:  # None nur bei LEER_FACH = None: leeres Loch, Servo bleibt stehen
                 # die zuletzt ausgeworfene Perle muss den Arm verlassen haben
                 rest = e.AUSWURF_PAUSE_MS - time.ticks_diff(time.ticks_ms(), scheibe.letzteBewegung)
                 if rest > 0:
