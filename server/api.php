@@ -11,6 +11,9 @@
 //       -> {"farbe_id": 12}
 //   {"aktion": "perlen", "farbe_id": 12, "perlen": [{"perle": 0, "messungen": [[r, g, b, c], ...]}, ...]}
 //       -> {"gespeichert": 4}
+//   {"aktion": "sortierung", "klasse": "blau", "fach": 5, "marge": 412.3, "unsicher": false,
+//    "messungen": [[r, g, b, c], ...]}                                          (Protokoll beim Sortieren)
+//       -> {"perle": 1234}
 //
 // GET:
 //   api.php?uebersicht=1                      -> JSON: Laeufe mit Farben und Anzahl Perlen
@@ -124,6 +127,42 @@ function perlen($db, $in)
     antwort(200, ['gespeichert' => $neu]);
 }
 
+// eine beim Sortieren erkannte Perle protokollieren (Tabelle sortierung, eine Zeile pro Messung)
+function sortierung($db, $in)
+{
+    $klasse = text($in, 'klasse', '/^[A-Za-z0-9_-]{1,30}$/');
+    $fach = isset($in['fach']) ? zahl($in, 'fach', -1, 99) : null;
+    if (!isset($in['marge']) || !(is_int($in['marge']) || is_float($in['marge'])) || !is_finite($in['marge'])) {
+        antwort(400, ['fehler' => "Feld 'marge' muss eine Zahl sein"]);
+    }
+    $unsicher = !empty($in['unsicher']) ? 1 : 0;
+    if (!isset($in['messungen']) || !is_array($in['messungen']) || count($in['messungen']) < 1 || count($in['messungen']) > 20) {
+        antwort(400, ['fehler' => "'messungen' muss eine Liste mit 1 bis 20 Eintraegen sein"]);
+    }
+    $messungen = [];
+    foreach (array_values($in['messungen']) as $messung) {
+        if (!is_array($messung) || count($messung) !== 4) {
+            antwort(400, ['fehler' => 'Jede Messung braucht [r, g, b, c]']);
+        }
+        foreach ($messung as $wert) {
+            if (!is_int($wert) || $wert < 0 || $wert > 65535) {
+                antwort(400, ['fehler' => 'Messwerte muessen Ganzzahlen von 0 bis 65535 sein']);
+            }
+        }
+        $messungen[] = array_values($messung);
+    }
+
+    $db->beginTransaction();
+    $perle = (int)$db->query('SELECT COALESCE(MAX(perle), 0) + 1 FROM sortierung FOR UPDATE')->fetchColumn();
+    $st = $db->prepare('INSERT INTO sortierung (perle, nr, r, g, b, c, klasse, fach, marge, unsicher)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    foreach ($messungen as $nr => $m) {
+        $st->execute([$perle, $nr, $m[0], $m[1], $m[2], $m[3], $klasse, $fach, $in['marge'], $unsicher]);
+    }
+    $db->commit();
+    antwort(200, ['perle' => $perle]);
+}
+
 function uebersicht($db)
 {
     $st = $db->query(
@@ -214,6 +253,9 @@ try {
             break;
         case 'perlen':
             perlen($db, $in);
+            break;
+        case 'sortierung':
+            sortierung($db, $in);
             break;
         default:
             antwort(400, ['fehler' => 'Unbekannte aktion']);

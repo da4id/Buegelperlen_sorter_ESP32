@@ -5,6 +5,8 @@
 --   messlauf = eine Trainings-Sitzung mit einem bestimmten Hardware-Stand (aufbau)
 --   farbe    = ein Durchgang mit einer einzigen Farbe im Becher (oder "leer")
 --   messung  = ein Sensorwert; die Messungen einer Perle haben dieselbe perle-Nummer
+--
+-- Das Protokoll der Live-Sortierung steht in schema_sortierung.sql.
 
 CREATE TABLE messlauf (
     id             INT UNSIGNED      NOT NULL AUTO_INCREMENT,

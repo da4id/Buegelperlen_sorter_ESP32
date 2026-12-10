@@ -7,9 +7,12 @@ import servo
 
 servoObj = servo.Servo()
 modell = classifier.Modell()
+protokoll = None
+if e.SORTIERUNG_LOGGEN:
+    import protokoll
 
 
-# misst die Perle beim Sensor, bei Unsicherheit nochmals; gibt (name, fach, marge, unsicher) zurück
+# misst die Perle beim Sensor, bei Unsicherheit nochmals; gibt (name, fach, marge, unsicher, messungen) zurück
 def bestimmeFarbe():
     messungen = scheibe.miss()
     name, fach, marge = modell.bewerte(messungen)
@@ -20,8 +23,8 @@ def bestimmeFarbe():
         messungen += scheibe.miss()
         name, fach, marge = modell.bewerte(messungen)
     if marge < modell.schwelle:
-        return name, e.AUSSCHUSS_FACH, marge, True
-    return name, fach, marge, False
+        return name, e.AUSSCHUSS_FACH, marge, True, messungen
+    return name, fach, marge, False, messungen
 
 
 def doSorting():
@@ -35,11 +38,13 @@ def doSorting():
     tot = 0
     try:
         while True:
-            name, fach, marge, unsicher = bestimmeFarbe()
+            name, fach, marge, unsicher, messungen = bestimmeFarbe()
             tot += 1
             schluessel = "unsicher" if unsicher else name
             statistik[schluessel] = statistik.get(schluessel, 0) + 1
             print(tot, name + ("? -> Ausschuss" if unsicher else ""), "Sicherheit %.1f" % marge)
+            if protokoll:
+                protokoll.perle(name, fach, marge, unsicher, messungen)
 
             # Servo auf das Fach der Perle, die bei der nächsten Bewegung bei 12 Uhr herausfällt
             warteschlange.append(fach)
@@ -53,3 +58,5 @@ def doSorting():
             scheibe.weiter()
     except KeyboardInterrupt:
         print("Gestoppt nach", tot, "Löchern:", statistik)
+        if protokoll:
+            print("Protokoll:", protokoll.gesendet, "gesendet,", protokoll.fehlgeschlagen, "fehlgeschlagen")
