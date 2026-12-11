@@ -12,15 +12,20 @@ if e.SORTIERUNG_LOGGEN:
     import protokoll
 
 
+# nach der ersten Messung: braucht es noch eine zweite?
+def _nochEine(messungen):
+    return modell.bewerte(messungen)[2] < e.ZWEITE_MESSUNG_UNTER
+
+
 # misst die Perle beim Sensor, bei Unsicherheit nochmals; gibt (name, fach, marge, unsicher, messungen) zurück
 def bestimmeFarbe():
-    messungen = scheibe.miss()
+    messungen = scheibe.miss(_nochEine if e.ZWEITE_MESSUNG_UNTER is not None else None)
     name, fach, marge = modell.bewerte(messungen)
     for _ in range(e.NACHMESSEN):
         if marge >= modell.schwelle:
             break
         scheibe.zurueck()
-        messungen += scheibe.miss()
+        messungen += scheibe.miss()  # beim Nachmessen alle 4 Messpunkte
         name, fach, marge = modell.bewerte(messungen)
     if marge < modell.schwelle:
         return name, e.AUSSCHUSS_FACH, marge, True, messungen

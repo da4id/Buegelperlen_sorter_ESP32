@@ -19,6 +19,7 @@ AUSSCHUSS_FACH = -1         # Servo auf 0°, dorthin kommen unsichere Perlen
 LEER_FACH = 0               # leere Löcher wie schwarz: eine als leer verkannte schwarze Perle landet trotzdem
                             # richtig, ein leeres Loch kostet nichts; None = Servo bleibt bei leer stehen
 NACHMESSEN = 1              # so oft wird eine unsichere Perle nochmals gemessen
+ZWEITE_MESSUNG_UNTER = 20   # nur bei +6 messen, +8 nur bei Sicherheit darunter; None = alle 4 wie im Training
 AUSWURF_PAUSE_MS = 300      # Mindestzeit nach einer Bewegung, bevor der Servo umstellt
 SCHNELL_LESEN = False       # True: Sensor ohne 20-ms-Pausen auslesen (zuerst testen)
 SORTIERUNG_LOGGEN = True    # jede sortierte Perle in die Datenbank (Tabelle sortierung), braucht zugangsdaten.py

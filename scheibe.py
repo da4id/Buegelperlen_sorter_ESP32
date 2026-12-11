@@ -54,12 +54,17 @@ def vermesse():
         print("Warnung: Lochabstand passt nicht zu SCHRITTE_PRO_UMDREHUNG =", e.SCHRITTE_PRO_UMDREHUNG)
 
 
-# 4 Messungen inkl. Clear-Kanal symmetrisch um das Loch, None wenn das Hall-Fenster nicht passt
-def messePerle():
+# Messungen inkl. Clear-Kanal um das Loch, None wenn das Hall-Fenster nicht passt.
+# Ohne nochEine (Training): 4 Messungen symmetrisch um das Loch.
+# Mit nochEine(messungen) (Sortieren): nur die beiden mittleren Messpunkte, den zweiten nur,
+# wenn nochEine nach der ersten Messung True meldet.
+def messePerle(nochEine=None):
     stepper.moveToNextStop(e.stepSize, e.stepTime, schritteProLoch + 50)
     loch = fenster // 2 + e.LOCH_VERSATZ
     halb = e.MESS_ABSTAND // 2
     messpunkte = (loch - 3 * halb, loch - halb, loch + halb, loch + 3 * halb)
+    if nochEine is not None:
+        messpunkte = messpunkte[1:3]
     messungen = []
     schritte = 0
     while stepper.pos.value() == 0:
@@ -67,7 +72,7 @@ def messePerle():
             # Scheibe klemmt im Fenster: abbrechen, miss() dreht zurück und misst neu
             print("Scheibe klemmt, drehe zurück")
             return None
-        if schritte in messpunkte:
+        if schritte in messpunkte and (nochEine is None or not messungen or nochEine(messungen)):
             messungen.append(list(colorObj.readColorRgbc()))
         stepper.doStep(e.stepSize, e.stepTime, True)
         schritte += 1
@@ -77,11 +82,11 @@ def messePerle():
 
 
 # misst das aktuelle Loch; bei ungültigem Fenster zurückdrehen und nochmals
-def miss():
-    messungen = messePerle()
+def miss(nochEine=None):
+    messungen = messePerle(nochEine)
     while messungen is None:
         stepper.turnBack(e.stepSize, e.stepTime)
-        messungen = messePerle()
+        messungen = messePerle(nochEine)
     return messungen
 
 
