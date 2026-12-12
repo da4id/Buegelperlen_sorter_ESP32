@@ -1,0 +1,17 @@
+# lokale Zugangsdaten (Vorlagen: boot.example.py, zugangsdaten.example.py, server/config.example.php)
+boot.py
+zugangsdaten.py
+server/config.php
+
+# vom ESP32 im Training erzeugt (nicht gesendete Messungen)
+offen.jsonl
+
+# Rohdaten-Kopie von pc/train_model.py
+daten.csv
+
+# IDE-Einstellungen, enthalten u.a. Startkonfigurationen mit Umgebungsvariablen (API-Schlüssel)
+.idea/
+
+venv/
+.venv/
+__pycache__/

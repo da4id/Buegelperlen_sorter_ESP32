@@ -1,5 +1,6 @@
 import machine
 
+import einstellungen
 from TCS34725 import TCS34725
 
 colors75 = [
@@ -73,6 +74,12 @@ class Color:
 
     def readColor(self):
         return self.tcs.color_raw()[0:3]
+
+    # r, g, b und Clear-Kanal
+    def readColorRgbc(self):
+        if einstellungen.SCHNELL_LESEN:
+            return self.tcs.color_raw_schnell()
+        return self.tcs.color_raw()
 
     def readColorHsv(self):
         c = self.tcs.color_rgb_bytes()
